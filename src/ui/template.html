@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bond Valuations</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:16px;color:#1a1a1a;background:#fff}
+input,select{padding:6px;margin:0 8px 8px 0}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:6px 8px;border-bottom:1px solid #ddd;text-align:right}
+th:first-child,td:first-child{text-align:left}
+tbody tr{cursor:pointer} tbody tr:hover{background:#f2f5fa}
+.wrap{overflow-x:auto} #detail{margin:12px 0;padding:12px;background:#f2f5fa}
+</style></head><body>
+<h1>Illiquid bond valuations</h1>
+<p>Synthetic data. Valuation date <b id="date"></b>. The range targets 90% coverage
+of the next traded spread. Click a bond to see its comparables.</p>
+<input id="search" placeholder="Bond ID">
+<select id="flag"><option value="">All flags</option><option>reliable</option>
+<option>wide uncertainty</option><option>refer to human</option></select>
+<div id="detail">No bond selected.</div>
+<div class="wrap"><table><thead><tr><th>Bond</th><th>Rating</th><th>Price</th>
+<th>Price range</th><th>Spread (bps)</th><th>Spread range</th><th>Flag</th></tr></thead>
+<tbody id="rows"></tbody></table></div>
+<script>
+const data = __DATA__;
+const $ = id => document.getElementById(id);
+const num = (x, d) => x === null ? "n/a" : x.toFixed(d);
+function add(parent, tag, text) {
+  const el = document.createElement(tag); el.textContent = text; parent.appendChild(el); return el;
+}
+function show(r) {
+  const box = $("detail"); box.textContent = "";
+  add(box, "b", r.bond_id + ": " + r.flag);
+  const list = add(box, "ul", "");
+  r.comps.forEach(c => add(list, "li", c[0] + " traded " + c[1] + ", adjusted " +
+    c[2].toFixed(1) + " bps, weight " + c[3].toFixed(1) + "%"));
+}
+function draw() {
+  const q = $("search").value.toUpperCase(), f = $("flag").value, body = $("rows");
+  body.textContent = "";
+  data.rows.filter(r => r.bond_id.includes(q) && (!f || r.flag === f)).forEach(r => {
+    const tr = add(body, "tr", "");
+    [r.bond_id, r.rating, num(r.clean_price, 2),
+     num(r.price_lo, 2) + " to " + num(r.price_hi, 2), num(r.spread_bps, 0),
+     num(r.spread_lo_bps, 0) + " to " + num(r.spread_hi_bps, 0), r.flag]
+      .forEach(v => add(tr, "td", v));
+    tr.onclick = () => show(r);
+  });
+}
+$("date").textContent = data.date;
+$("search").oninput = draw; $("flag").onchange = draw; draw();
+</script></body></html>

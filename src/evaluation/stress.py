@@ -1,0 +1,68 @@
+"""Stress scenarios. Training and calibration use normal data unless stated."""
+from dataclasses import replace
+
+import numpy as np
+import pandas as pd
+
+from src.market.synth import Market
+
+SHOCK_DAY = 450
+SHOCK = 0.02  # +200 bps
+
+
+def spread_shock(market: Market, day, size: float = SHOCK) -> Market:
+    """Every true and traded spread jumps by `size` from `day` onwards."""
+    trades, truth = market.trades.copy(), market.truth.copy()
+    trades.loc[trades.date >= day, "spread"] += size
+    truth.loc[truth.date >= day, "true_spread"] += size
+    return replace(market, trades=trades.drop(columns="clean_price"), truth=truth)
+
+
+def noisy_trades(market: Market, day, scale: float = 0.002, seed: int = 1) -> Market:
+    """Extra heavy-tailed trade noise from `day` onwards."""
+    trades = market.trades.copy()
+    late = trades.date >= day
+    noise = np.random.default_rng(seed).standard_t(3, int(late.sum())) * scale
+    trades.loc[late, "spread"] += noise
+    return replace(market, trades=trades.drop(columns="clean_price"))
+
+
+def thin_liquidity(market: Market, day, keep: float = 0.3, seed: int = 1) -> Market:
+    """Most trades disappear from `day` onwards."""
+    draw = np.random.default_rng(seed).random(len(market.trades))
+    return replace(market, trades=market.trades[(market.trades.date < day) | (draw < keep)])
+
+
+def unseen_issuers(market: Market, day, share: float = 0.1, seed: int = 1):
+    """Hide all history of some issuers before `day` (cold start)."""
+    issuers = market.bonds.issuer_id.unique()
+    chosen = np.random.default_rng(seed).choice(
+        issuers, max(1, int(share * len(issuers))), replace=False)
+    ids = set(market.bonds.bond_id[market.bonds.issuer_id.isin(chosen)])
+    hidden = market.trades.bond_id.isin(ids) & (market.trades.date < day)
+    return replace(market, trades=market.trades[~hidden]), ids
+
+
+def summarise(name: str, result, market: Market, start_day, bond_ids=None) -> list[dict]:
+    """Score from `start_day`: first 10 trading days, then the remainder."""
+    later = [d for d in market.curve.date if d >= start_day]
+    cut = later[min(10, len(later) - 1)]
+    trades = result.trades[result.trades.date >= start_day]
+    grid = result.grid[result.grid.date >= start_day].merge(market.truth, on=["date", "bond_id"])
+    if bond_ids is not None:
+        trades = trades[trades.bond_id.isin(bond_ids)]
+        grid = grid[grid.bond_id.isin(bond_ids)]
+    rows = []
+    for period, t_mask, g_mask in (
+            ("first 10 days", trades.date < cut, grid.date < cut),
+            ("after", trades.date >= cut, grid.date >= cut)):
+        t, g = trades[t_mask], grid[g_mask]
+        rows.append({
+            "scenario": name, "period": period, "trades": len(t),
+            "coverage_static_pct": 100 * t.spread.between(t.lo_static, t.hi_static).mean(),
+            "coverage_adaptive_pct": 100 * t.spread.between(t.lo, t.hi).mean(),
+            "baseline_mae_bps": 1e4 * (g.base - g.true_spread).abs().mean(),
+            "model_mae_bps": 1e4 * (g["mid"] - g.true_spread).abs().mean(),
+            "refer_pct": 100 * (g.flag == "refer to human").mean(),
+        })
+    return rows
