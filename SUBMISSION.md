@@ -19,15 +19,15 @@ Trade-offs: boosting over deep learning (sparse data); conformal over Bayesian (
 `python -m src.cli.build_ui` builds a self-contained HTML explorer with search, flag filter and comparables.
 
 ## 4. System Architecture and Technical Approach
-Price is the sum of cash flows discounted at zero rate plus a flat spread, continuously compounded. The model works in spread space; bisection inverts price to spread.
+Flow: `market` → `valuation` → `evaluation`/`ui`.
 
-Pipeline: synthetic market -> baseline -> features -> quantiles -> conformal -> flags. Training (days 60-319), calibration (320-399) and test (400-503) are time ordered.
-
-Baseline: spread = current rating median x weighted mean of past trade-to-rating-median ratios. Weights favour same bond and issuer, recency, similar tenor and size.
-
-Conformal score: distance outside the raw quantile range divided by its width, grouped by staleness. The flag uses absolute interval width and evidence count.
-
-Date-sorted NumPy arrays and binary search give point-in-time windows.
+- **Pricing:** clean price = Σ CFᵢ·e^−(z(tᵢ)+s)tᵢ − accrued; three day counts; bisection inverts price to spread s.
+- **Market:** autoregressive market, sector and issuer factors create hidden spreads; only sparse, noisy trades are observed.
+- **Baseline:** rating median × weighted trade-to-median ratios (issuer, recency, tenor, size).
+- **Model:** monotone LightGBM quantiles correct the baseline using 13 features; suits sparse tabular data.
+- **Calibration:** width-scaled conformal scores, grouped by staleness, rolling and adaptive.
+- **Decision:** interval width and evidence give reliable / wide / refer.
+- **Runtime:** date-sorted NumPy arrays and binary search; train, calibrate, test in time order.
 
 ## 5. Invariants, Concurrency and Edge Conditions
 - Valuations use only trades dated before the valuation day.
@@ -42,17 +42,17 @@ Tested edge cases: month ends, stub periods, invalid prices, no comparables, mat
 ## 6. Empirical Benchmarks
 | Test period | Seed 42 | Seed 7 |
 |---|---|---|
-| Baseline MAE, true spread (bps) | 20.1 | 16.6 |
-| Model MAE (bps) | 15.6 | 13.5 |
-| Next-trade coverage, target 90% | 89.8% | 89.7% |
-| True-spread coverage | 98.4% | 98.7% |
+| Baseline / model MAE, true spread (bps) | 20.1 / 15.6 | 16.6 / 13.5 |
+| Next-trade coverage: raw / static / adaptive (%) | 88.0 / 89.0 / 89.8 | 85.9 / 89.3 / 89.7 |
+| True-spread coverage (%) | 98.4 | 98.7 |
+| Median adaptive width (bps) | 63.9 | 63.3 |
 | MAE reliable / wide / refer (bps) | 10.7 / 21.5 / 47.9 | 9.9 / 21.2 / 33.5 |
 
-Data: 500 bonds, 100 issuers, 504 weekdays. Baseline valuation: 0.66 ms (baseline scoring, candidate laptop). Cold Docker build plus run: 237 s on the same laptop, above the 180 s target; the model run took 39 s.
+MAE from day 60, seed 42 (bps): baseline 20.9, last trade 24.7, rating median 28.1. Baseline valuation: 0.66 ms. Python 3.12.10, LightGBM 4.5.0, single thread.
 
-Stress (seed 42; first 10 trading days / remainder). Shock, noise and thinning start at day 450; unseen issuers (10%, history hidden) are scored from day 400.
+Stress, seed 42 (first 10 days / after):
 
-| Scenario | Adaptive coverage % | Model MAE bps | Baseline MAE bps | Referred % |
+| Scenario | Adaptive coverage % | Model MAE | Baseline MAE | Referred % |
 |---|---|---|---|---|
 | Normal | 87 / 90 | 17 / 15 | 23 / 19 | 6 / 7 |
 | +200 bps shock | 44 / 100 | 142 / 34 | 151 / 40 | 57 / 99 |
@@ -60,20 +60,42 @@ Stress (seed 42; first 10 trading days / remainder). Shock, noise and thinning s
 | 70% fewer trades | 90 / 90 | 18 / 17 | 22 / 21 | 7 / 8 |
 | Unseen issuers | 75 / 90 | 34 / 17 | 40 / 23 | 25 / 18 |
 
-All 72 tests passed locally.
+Assumed constants (hand-set):
+
+| Constant | Value | Why |
+|---|---|---|
+| Universe | 500 bonds, 100 issuers, 504 weekdays | Two-year |
+| Rating spreads, AAA–B | 40, 65, 100, 170, 320, 520 bps | Credit |
+| Rating mix | 8, 17, 27, 28, 13, 7% | Mid-grade |
+| Zero curve | 6.4–7.2% | Upward |
+| Term factor | 0.7+0.25 ln(1+years) | Tenor |
+| Liquidity L | Beta(1.2, 3) | Illiquid-skewed |
+| Liquidity premium | 40(1−L)² bps | Illiquidity |
+| AR(1) φ/σ: market, sector, issuer, curve | .99/.015, .985/.010, .98/.025, .995/4bps | Persistence |
+| Daily trade probability | 0.005+0.6L² | Sparsity |
+| Bid-ask offset | ±(3+15(1−L)) bps | Side |
+| Trade noise | 4(3−2L) bps × t(4) | Fat-tailed |
+| Trade size | Lognormal, median 5M, σ=1 | Skewed |
+| Baseline windows | level 20, lookback 180, half-life 20 days | Recency |
+| Weights: bond, issuer, sector, rating, adjacent | 8, 3, 1, 0.4, 0.1 | Closeness |
+| Tenor scale; size cap | 0.5 log-years; 2× | Damping |
+| Split: train, calibrate, test | days 60–319, 320–399, 400–503 | No-leakage |
+| LightGBM | 300 rounds, 15 leaves, rate .05, min leaf 100 | Regularisation |
+| Pinball smoothing, Hessian | 0.1, 0.25 | Stability |
+| Conformal window, min group, γ | 80 days, 100, 0.01 | Adaptivity |
+| Adaptive α bounds; width floor | 0.01–0.5; 1 bp | Safety |
+| Staleness cuts | 5, 30 days | Grouping |
+| Flag width percentiles | 80th, 95th | Triage |
+| Refer if effective comparables | <3 | Evidence |
+| Stress: shock, noise, retention | +200 bps, 20 bps × t(3), 30% | Severity |
+| Stress onset; hidden issuers | day 450; 10% (from 400) | Unseen |
 
 ## 7. Trade-offs and Scalability Limits
-- A sudden shock breaks coverage: 44% adaptive (static 27%) in the first 10 days. It then over-widens to 100% and refers 99%, safe but uninformative.
-- Under extra noise, adaptive coverage recovers only to 87% (static 70%).
-- Unseen issuers start at 75% coverage (only 32 trades).
-- Ratings cover AAA to B; distressed and defaulted debt is out of scope.
-- AAA coverage was 78.9% on seed 7; coverage is not guaranteed per rating.
-- Seed 42 "refer" bonds: model did not beat baseline (47.9 vs 47.1).
-- Unconstrained scikit-learn scored 14.9 vs 15.6 bps (seed 42).
-- Intervals include trade noise: conservative for true spread.
-- No holidays, defaults, rating changes, amortisation or optionality. Baseline weights untuned.
-
-At 10x scale, per-valuation window scans and Python loops dominate. Remedy: precompute daily aggregates, index trades by issuer and sector, batch by date and parallelise across processes. Rolling calibration should move to incremental sorted windows.
+- Shock: coverage falls to 44%, then over-widens (99% referred).
+- Weak slices: unseen issuers 75% initially (32 trades); AAA 78.9% (seed 7); seed 42 "refer" model trails baseline (47.9 vs 47.1 bps).
+- Monotonicity costs accuracy: 15.6 vs 14.9 bps unconstrained.
+- Excludes holidays, defaults, rating changes, optionality.
+- At 10x, Python window scans dominate: precompute daily aggregates, index by issuer, parallelise by date.
 
 ## 8. AI Assistance Audit Log
 Tool: Claude (Anthropic), for design, code, tests and this draft.
