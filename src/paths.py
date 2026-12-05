@@ -1,13 +1,13 @@
 """Single definition of the output layout:
 
-    <root>/seed_<seed>/{data,baseline,model,stress,ui}/
+    <root>/seed_<seed>/{data,baseline,model,stress,ui,benchmark}/
 
 Every command writes through this module, so reruns keep the same structure.
 """
 from dataclasses import dataclass
 from pathlib import Path
 
-SECTIONS = ("data", "baseline", "model", "stress", "ui")
+SECTIONS = ("data", "baseline", "model", "stress", "ui", "benchmark")
 
 
 @dataclass(frozen=True)

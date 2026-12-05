@@ -29,6 +29,7 @@ class Result:
     trades: pd.DataFrame  # test-period trades with static and adaptive intervals
     grid: pd.DataFrame    # all bonds on sampled test days (for truth scoring)
     thresholds: tuple[float, float]
+    calibrator: RollingConformal  # adaptive state after the last day
 
 
 def _frame(builder, pairs) -> pd.DataFrame:
@@ -71,8 +72,10 @@ def run(market: Market, split: Split = Split(), model: QuantileModel | None = No
     test = frame[frame.day >= split.test]
     model = (model or QuantileModel()).fit(train, train.spread.to_numpy())
 
-    static = RollingConformal(window=split.test - split.calibrate, min_group=min_group)
-    adaptive = RollingConformal(window=split.test - split.calibrate, min_group=min_group)
+    miss = 2 * model.quantiles[0]  # target miss rate matches the model's quantiles
+    window = split.test - split.calibrate
+    static = RollingConformal(miss, window=window, min_group=min_group)
+    adaptive = RollingConformal(miss, window=window, min_group=min_group)
     calib_q = model.predict(calib)
     calib_scores = scores(calib_q, calib.spread)
     for day in sorted(calib.day.unique()):
@@ -113,4 +116,4 @@ def run(market: Market, split: Split = Split(), model: QuantileModel | None = No
     trades_out = pd.concat(done_trades, ignore_index=True)
     grid_out = pd.concat(done_grid, ignore_index=True)
     grid_out["flag"] = flags(grid_out, thresholds)
-    return Result(model, trades_out, grid_out, thresholds)
+    return Result(model, trades_out, grid_out, thresholds, adaptive)

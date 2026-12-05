@@ -1,104 +1,89 @@
-# Submission: Problem 2 - Illiquid Asset Valuation & Uncertainty Calibration
+# Submission Header: Problem 2 - Illiquid Asset Valuation & Uncertainty Calibration
 - Candidate Name: Dev Arun
 - Institution & Roll Identifier: Vellore Institute of Technology | 23BCT0105
 - GitHub Repository Link: https://github.com/Devvv118/yubi-asset-valuation
 - Target Commit Hash: [CODE COMMIT SHA]
 
 ## 1. Problem Definition
-Price fixed-income instruments that rarely trade, and state honestly how uncertain each price is.
+Most bonds rarely trade, so the last price is stale or missing. The engine must estimate a price and state how far to trust it.
 
 ## 2. Solution Approach and Use Case
-1. The user picks a bond and sees price, spread, a range, comparables and a flag.
-2. A comparable-bond baseline moves stale trades with the rating-level market.
-3. Monotone quantile LightGBM corrects the baseline.
-4. Grouped, adaptive conformal calibration targets 90% coverage.
+A credit analyst:
+1. Finds the bond in the explorer.
+2. Reads price, spread and a range targeting 90% coverage of the next trade.
+3. Checks the comparable trades.
+4. Acts on the flag: **reliable**, **wide uncertainty** or **refer to human**.
 
-Trade-offs: boosting over deep learning (sparse data); conformal over Bayesian (distribution-free, weaker under regime change); synthetic data (known truth, no market proof).
+Decisions:
+- **Baseline plus ML correction:** explainable comparables, smaller learning target.
+- **Boosting over deep learning:** suits sparse tabular data; supports monotone constraints.
+- **Conformal over Bayesian:** distribution-free, but weaker under regime change.
+- **Synthetic data:** known true spread makes error measurable; it proves nothing about real markets.
 
 ## 3. User Interface
-`python -m src.cli.build_ui` builds a self-contained HTML explorer with search, flag filter and comparables.
+`python -m src.cli.build_ui` writes a serverless HTML explorer: filters, search, sorting, range bars, comparables.
 
 ## 4. System Architecture and Technical Approach
-Flow: `market` → `valuation` → `evaluation`/`ui`.
+Market, baseline, 13 features, model, calibration, flags; constants in `README.md`.
 
-- **Pricing:** clean price = Σ CFᵢ·e^−(z(tᵢ)+s)tᵢ − accrued; three day counts; bisection inverts price to spread s.
-- **Market:** autoregressive market, sector and issuer factors create hidden spreads; only sparse, noisy trades are observed.
-- **Baseline:** rating median × weighted trade-to-median ratios (issuer, recency, tenor, size).
-- **Model:** monotone LightGBM quantiles correct the baseline using 13 features; suits sparse tabular data.
-- **Calibration:** width-scaled conformal scores, grouped by staleness, rolling and adaptive.
-- **Decision:** interval width and evidence give reliable / wide / refer.
-- **Runtime:** date-sorted NumPy arrays and binary search; train, calibrate, test in time order.
+- **Pricing:** clean = Σ CFᵢ·e^−(z(tᵢ)+s)tᵢ − accrued; 30/360, ACT/365F, ACT/ACT. Bisection solves spread s from price.
+- **Market:** autoregressive market, sector and issuer factors drive hidden spreads (500 bonds, 504 weekdays). Only sparse, noisy trades are observed.
+- **Baseline:** current rating median × weighted mean of past trade-to-median ratios (issuer, recency, tenor, size), so stale trades move with the market.
+- **Model:** LightGBM predicts 5/50/95% quantiles of spread/baseline − 1.
+- **Calibration:** score = max(q₅−y, y−q₉₅)/(q₉₅−q₅). Its conformal quantile over 80 days, grouped by staleness, rescales the range. Daily, α ← α + 0.01(0.1 − miss rate).
+- **Flags:** absolute width percentiles; fewer than 3 effective comparables is referred.
+- **Runtime:** date-sorted NumPy arrays with binary-searched windows.
+
 
 ## 5. Invariants, Concurrency and Edge Conditions
-- Valuations use only trades dated before the valuation day.
-- Hidden truth and liquidity never reach the model.
-- Price falls as spread rises; price and spread round-trip.
+- Valuations use only earlier-dated trades; today's outcomes reach the calibrator afterwards.
+- Hidden truth never reaches the model.
+- Price falls as spread rises; the two round-trip.
 - Quantiles never cross; the point estimate stays inside its range.
-- Quantiles are non-decreasing in rating, own-trade gap and level gap, other inputs fixed (not guaranteed for conformal bounds).
-- Single-threaded and seeded.
+- Model quantiles are non-decreasing in rating and gap features, other inputs fixed (not guaranteed for conformal bounds).
+- Single-threaded and seeded for reproducibility.
 
-Tested edge cases: month ends, stub periods, invalid prices, no comparables, matured bonds, input order, future-data tampering.
+77 tests cover month ends, stub periods, invalid prices, missing comparables, matured bonds, input order, lookahead and stress transforms.
 
 ## 6. Empirical Benchmarks
-| Test period | Seed 42 | Seed 7 |
+Docker on WSL2, 4 logical CPUs, ~3 GB, Python 3.12.10, LightGBM 4.5.0, synthetic data.
+
+**10 unseen seeds**, mean [95% t-interval]:
+- Error vs true spread: baseline 22.0, model 17.6 [15.9-19.2] bps.
+- Error reduction 20.2% [18.3-22.1]; model wins 10/10.
+- Next-trade coverage 90.1% [89.8-90.4].
+- True-spread coverage 97.3%; median width 67.5 bps.
+
+**Seed 42** (development, default run):
+- Coverage: raw 88.0%, static 89.0%, adaptive 89.8%.
+- Targets 70/80/95% achieve 69.6/79.8/94.7%.
+- Block-bootstrap error improvement: 4.5 bps [3.6-5.2].
+- Error by flag: reliable 10.7, wide 21.5, referred 47.9 bps.
+- Baseline error 20.9 bps, versus last trade 24.7, rating median 28.1 (from day 60).
+
+**Performance:**
+- End-to-end quote: p50 5.5, p95 8.5, p99 10.5 ms.
+- 500-bond batch: 1,101 bonds/s (6.7× one-by-one).
+
+**Stress, 3 unseen seeds** (adaptive; first 10 days → after):
+
+| Scenario | Coverage % | Referred % |
 |---|---|---|
-| Baseline / model MAE, true spread (bps) | 20.1 / 15.6 | 16.6 / 13.5 |
-| Next-trade coverage: raw / static / adaptive (%) | 88.0 / 89.0 / 89.8 | 85.9 / 89.3 / 89.7 |
-| True-spread coverage (%) | 98.4 | 98.7 |
-| Median adaptive width (bps) | 63.9 | 63.3 |
-| MAE reliable / wide / refer (bps) | 10.7 / 21.5 / 47.9 | 9.9 / 21.2 / 33.5 |
-
-MAE from day 60, seed 42 (bps): baseline 20.9, last trade 24.7, rating median 28.1. Baseline valuation: 0.66 ms. Python 3.12.10, LightGBM 4.5.0, single thread.
-
-Stress, seed 42 (first 10 days / after):
-
-| Scenario | Adaptive coverage % | Model MAE | Baseline MAE | Referred % |
-|---|---|---|---|---|
-| Normal | 87 / 90 | 17 / 15 | 23 / 19 | 6 / 7 |
-| +200 bps shock | 44 / 100 | 142 / 34 | 151 / 40 | 57 / 99 |
-| Extra noise | 67 / 87 | 18 / 16 | 23 / 19 | 8 / 26 |
-| 70% fewer trades | 90 / 90 | 18 / 17 | 22 / 21 | 7 / 8 |
-| Unseen issuers | 75 / 90 | 34 / 17 | 40 / 23 | 25 / 18 |
-
-Assumed constants (hand-set):
-
-| Constant | Value | Why |
-|---|---|---|
-| Universe | 500 bonds, 100 issuers, 504 weekdays | Two-year |
-| Rating spreads, AAA–B | 40, 65, 100, 170, 320, 520 bps | Credit |
-| Rating mix | 8, 17, 27, 28, 13, 7% | Mid-grade |
-| Zero curve | 6.4–7.2% | Upward |
-| Term factor | 0.7+0.25 ln(1+years) | Tenor |
-| Liquidity L | Beta(1.2, 3) | Illiquid-skewed |
-| Liquidity premium | 40(1−L)² bps | Illiquidity |
-| AR(1) φ/σ: market, sector, issuer, curve | .99/.015, .985/.010, .98/.025, .995/4bps | Persistence |
-| Daily trade probability | 0.005+0.6L² | Sparsity |
-| Bid-ask offset | ±(3+15(1−L)) bps | Side |
-| Trade noise | 4(3−2L) bps × t(4) | Fat-tailed |
-| Trade size | Lognormal, median 5M, σ=1 | Skewed |
-| Baseline windows | level 20, lookback 180, half-life 20 days | Recency |
-| Weights: bond, issuer, sector, rating, adjacent | 8, 3, 1, 0.4, 0.1 | Closeness |
-| Tenor scale; size cap | 0.5 log-years; 2× | Damping |
-| Split: train, calibrate, test | days 60–319, 320–399, 400–503 | No-leakage |
-| LightGBM | 300 rounds, 15 leaves, rate .05, min leaf 100 | Regularisation |
-| Pinball smoothing, Hessian | 0.1, 0.25 | Stability |
-| Conformal window, min group, γ | 80 days, 100, 0.01 | Adaptivity |
-| Adaptive α bounds; width floor | 0.01–0.5; 1 bp | Safety |
-| Staleness cuts | 5, 30 days | Grouping |
-| Flag width percentiles | 80th, 95th | Triage |
-| Refer if effective comparables | <3 | Evidence |
-| Stress: shock, noise, retention | +200 bps, 20 bps × t(3), 30% | Severity |
-| Stress onset; hidden issuers | day 450; 10% (from 400) | Unseen |
+| Normal | 90.6 → 90.5 | 7 → 8 |
+| +200 bps shock | 47.0 → 99.9 | 57 → 98 |
+| Extra noise | 72.8 → 86.2 | 10 → 30 |
+| 70% fewer trades | 91.7 → 90.5 | 8 → 11 |
+| Unseen issuers | 90.2 → 91.0 | 7 → 6 |
 
 ## 7. Trade-offs and Scalability Limits
-- Shock: coverage falls to 44%, then over-widens (99% referred).
-- Weak slices: unseen issuers 75% initially (32 trades); AAA 78.9% (seed 7); seed 42 "refer" model trails baseline (47.9 vs 47.1 bps).
-- Monotonicity costs accuracy: 15.6 vs 14.9 bps unconstrained.
-- Excludes holidays, defaults, rating changes, optionality.
-- At 10x, Python window scans dominate: precompute daily aggregates, index by issuer, parallelise by date.
+- **Shock:** coverage collapses, then over-widens; regime detection is needed.
+- **Weak slices:** unseen issuers, worst seed 80% early; AAA 78.9% (development seed 7); referred bonds gain nothing from the model (seed 42: 47.9 vs 47.1 bps).
+- **Monotonicity:** sensible behaviour; an earlier unconstrained scikit-learn model had lower error (14.9 vs 15.6 bps).
+- **10× bonds:** baseline median latency rose 0.6 → 7.8 ms (about 12×) from window scans. Proposed: precomputed rating medians, issuer/sector indexes, date batching, parallel dates.
+- **Excluded:** holidays, defaults, optionality.
 
 ## 8. AI Assistance Audit Log
-Tool: Claude (Anthropic), for design, code, tests and this draft.
-1. The spread solver accepted a zero price, since accrued interest made the target solvable. A failing edge-case test exposed it; non-positive prices are now rejected.
-2. The AI plan assumed LightGBM allows monotone constraints with quantile loss. Its source forbids this; replaced with a smoothed pinball custom objective.
-3. The first flag used width/spread, so "reliable" bonds had larger errors. Switched to absolute width; checked on a second seed.
+Tool: Claude (Anthropic), for design, code, tests, write-up.
+1. The spread solver accepted a zero price, since accrued interest made it solvable. An edge-case test exposed this; non-positive prices are now rejected.
+2. The AI plan assumed LightGBM allows monotone constraints with quantile loss. Its source forbids this; replaced with a smoothed pinball objective.
+3. The first flag used width/spread, so "reliable" bonds had larger errors. Switched to absolute width; since seed 42 test results prompted this, verified on seed 7.

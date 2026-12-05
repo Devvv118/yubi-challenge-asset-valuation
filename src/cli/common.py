@@ -7,8 +7,10 @@ import pandas as pd
 from src.paths import OutputLayout
 
 
-def parse_args(description: str) -> tuple[argparse.Namespace, OutputLayout]:
+def parse_args(description: str, extra=None) -> tuple[argparse.Namespace, OutputLayout]:
     parser = argparse.ArgumentParser(description=description)
+    if extra:
+        extra(parser)
     parser.add_argument("--out", default="outputs", help="output root folder")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()

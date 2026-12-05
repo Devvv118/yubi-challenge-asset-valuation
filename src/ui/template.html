@@ -3,50 +3,244 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bond Valuations</title>
 <style>
-body{font-family:system-ui,sans-serif;margin:16px;color:#1a1a1a;background:#fff}
-input,select{padding:6px;margin:0 8px 8px 0}
-table{border-collapse:collapse;width:100%;font-size:14px}
-th,td{padding:6px 8px;border-bottom:1px solid #ddd;text-align:right}
-th:first-child,td:first-child{text-align:left}
-tbody tr{cursor:pointer} tbody tr:hover{background:#f2f5fa}
-.wrap{overflow-x:auto} #detail{margin:12px 0;padding:12px;background:#f2f5fa}
+:root{color-scheme:light dark;--page:#f9f9f7;--card:#fcfcfb;--ink:#0b0b0b;--muted:#5f5e58;
+  --line:#e1e0d9;--hover:#f0efea;--series:#2a78d6;--band:#b7d3f6;
+  --good:#0ca30c;--warn:#fab219;--crit:#d03b3b}
+@media (prefers-color-scheme:dark){:root{--page:#0d0d0d;--card:#1a1a19;--ink:#fff;--muted:#c3c2b7;
+  --line:#2c2c2a;--hover:#262624;--series:#3987e5;--band:#184f95}}
+*{box-sizing:border-box}
+body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;padding:24px;
+  background:var(--page);color:var(--ink);font-size:14px}
+h1{font-size:22px;margin:0 0 4px} h2{font-size:16px;margin:0 0 8px}
+p{margin:0;color:var(--muted)}
+button,input,select{font:inherit;color:inherit;background:var(--card);
+  border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--series);outline-offset:1px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:16px 0}
+.card{text-align:left;padding:12px 14px}
+.card[aria-pressed=true]{border-color:var(--series);box-shadow:0 0 0 1px var(--series)}
+.card strong{display:block;font-size:28px;font-weight:600}
+.card span{color:var(--muted)}
+.filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:16px;align-items:start}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px}
+.wrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{color:var(--muted);font-weight:500}
+th button{border:0;background:none;padding:0}
+.left{text-align:left}
+tbody tr{cursor:pointer} tbody tr:hover{background:var(--hover)}
+tbody tr[aria-selected=true]{background:var(--hover);box-shadow:inset 3px 0 0 var(--series)}
+.bar{position:relative;display:block;width:200px;height:16px}
+.bar::before{content:"";position:absolute;left:0;right:0;top:7px;height:2px;background:var(--line)}
+.bar i{position:absolute;top:4px;height:8px;border-radius:4px;background:var(--band)}
+.bar b{position:absolute;top:1px;width:3px;height:14px;margin-left:-1.5px;border-radius:2px;
+  background:var(--series);box-shadow:0 0 0 1px var(--card)}
+.bar em{position:absolute;right:-10px;top:-2px;font-style:normal;color:var(--muted)}
+.flag{display:inline-flex;gap:6px;align-items:center}
+.flag::before{content:"\2713";display:inline-grid;place-items:center;width:16px;height:16px;
+  border-radius:50%;font-size:11px;font-weight:700;background:var(--good);color:#fff}
+.flag.wide::before{content:"!";background:var(--warn);color:#0b0b0b}
+.flag.refer::before{content:"\2715";background:var(--crit)}
+#detail{position:sticky;top:16px;padding:16px;max-height:calc(100vh - 32px);overflow:auto}
+dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:12px 0 16px}
+dt{color:var(--muted)} dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+.comp{padding:8px 0;border-top:1px solid var(--line)}
+.comp div{display:flex;justify-content:space-between;gap:8px}
+.comp small{color:var(--muted)}
+.weight{height:6px;margin-top:6px;border-radius:0 4px 4px 0;background:var(--series)}
+@media (max-width:1100px){.layout{grid-template-columns:minmax(0,1fr)}
+  #detail{order:-1;position:sticky;top:0;max-height:45vh;z-index:1}}
 </style></head><body>
 <h1>Illiquid bond valuations</h1>
-<p>Synthetic data. Valuation date <b id="date"></b>. The range targets 90% coverage
-of the next traded spread. Click a bond to see its comparables.</p>
-<input id="search" placeholder="Bond ID">
-<select id="flag"><option value="">All flags</option><option>reliable</option>
-<option>wide uncertainty</option><option>refer to human</option></select>
-<div id="detail">No bond selected.</div>
-<div class="wrap"><table><thead><tr><th>Bond</th><th>Rating</th><th>Price</th>
-<th>Price range</th><th>Spread (bps)</th><th>Spread range</th><th>Flag</th></tr></thead>
-<tbody id="rows"></tbody></table></div>
+<p>Synthetic data. Valuation date <b id="date"></b>. Each range targets 90% coverage of the next
+traded spread. Range bars share one axis,
+<span id="axis"></span> bps; the mark is the estimate.</p>
+<div class="cards" id="cards" role="group" aria-label="Filter by flag"></div>
+<div class="filters">
+  <input id="search" type="search" placeholder="Search bond ID" aria-label="Search bond ID">
+  <select id="rating" aria-label="Rating"><option value="">All ratings</option></select>
+  <p id="count" aria-live="polite"></p>
+</div>
+<div class="layout">
+  <div class="panel wrap"><table>
+    <thead><tr id="head"></tr></thead>
+    <tbody id="rows"></tbody>
+  </table></div>
+  <aside class="panel" id="detail" aria-live="polite"></aside>
+</div>
 <script>
 const data = __DATA__;
 const $ = id => document.getElementById(id);
 const num = (x, d) => x === null ? "n/a" : x.toFixed(d);
-function add(parent, tag, text) {
-  const el = document.createElement(tag); el.textContent = text; parent.appendChild(el); return el;
+const span = (lo, hi, d) => num(lo, d) + " to " + num(hi, d);
+const FLAGS = {"reliable": "ok", "wide uncertainty": "wide", "refer to human": "refer"};
+const SCALE = ["AAA", "AA", "A", "BBB", "BB", "B"];
+const width = r => r.spread_lo_bps === null || r.spread_hi_bps === null
+  ? Infinity : r.spread_hi_bps - r.spread_lo_bps;
+const COLUMNS = [
+  {name: "Bond", key: r => r.bond_id, left: true},
+  {name: "Rating", key: r => SCALE.indexOf(r.rating), left: true},
+  {name: "Price", key: r => r.clean_price},
+  {name: "Price range", key: r => r.price_lo},
+  {name: "Spread (bps)", key: r => r.spread_bps},
+  {name: "Spread range (bps)", key: width, left: true},
+  {name: "Flag", key: r => Object.keys(FLAGS).indexOf(r.flag), left: true}
+];
+
+// One shared axis, so range widths compare across bonds. The widest 2% are clipped.
+const highs = data.rows.map(r => r.spread_hi_bps).filter(v => v !== null).sort((a, b) => a - b);
+const axisMax = Math.ceil((highs[Math.floor(0.98 * (highs.length - 1))] || 100) / 100) * 100;
+const axisMin = Math.min(0, ...data.rows.map(r => r.spread_lo_bps ?? 0));
+const place = v => 100 * Math.min(1, Math.max(0, (v - axisMin) / (axisMax - axisMin)));
+
+const state = {flag: "", sort: 0, direction: 1, selected: location.hash.slice(1)};
+
+function add(parent, tag, text = "", cls = "") {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  if (cls) el.className = cls;
+  parent.appendChild(el);
+  return el;
 }
-function show(r) {
-  const box = $("detail"); box.textContent = "";
-  add(box, "b", r.bond_id + ": " + r.flag);
-  const list = add(box, "ul", "");
-  r.comps.forEach(c => add(list, "li", c[0] + " traded " + c[1] + ", adjusted " +
-    c[2].toFixed(1) + " bps, weight " + c[3].toFixed(1) + "%"));
+const badge = (parent, flag) => add(parent, "span", flag, "flag " + FLAGS[flag]);
+
+function rangeBar(parent, r) {
+  const bar = add(parent, "span", "", "bar");
+  const lo = r.spread_lo_bps === null ? axisMin : r.spread_lo_bps;
+  const hi = r.spread_hi_bps === null ? axisMax : r.spread_hi_bps;
+  const band = add(bar, "i");
+  band.style.left = place(lo) + "%";
+  band.style.width = Math.max(1, place(hi) - place(lo)) + "%";
+  add(bar, "b").style.left = place(r.spread_bps) + "%";
+  if (r.spread_hi_bps === null || hi > axisMax) add(bar, "em", "›");
+  bar.title = "Estimate " + num(r.spread_bps, 0) + " bps, range " +
+    span(r.spread_lo_bps, r.spread_hi_bps, 0) + " bps";
+  bar.setAttribute("role", "img");
+  bar.setAttribute("aria-label", bar.title);
 }
-function draw() {
-  const q = $("search").value.toUpperCase(), f = $("flag").value, body = $("rows");
-  body.textContent = "";
-  data.rows.filter(r => r.bond_id.includes(q) && (!f || r.flag === f)).forEach(r => {
-    const tr = add(body, "tr", "");
-    [r.bond_id, r.rating, num(r.clean_price, 2),
-     num(r.price_lo, 2) + " to " + num(r.price_hi, 2), num(r.spread_bps, 0),
-     num(r.spread_lo_bps, 0) + " to " + num(r.spread_hi_bps, 0), r.flag]
-      .forEach(v => add(tr, "td", v));
-    tr.onclick = () => show(r);
+
+function visible() {
+  const q = $("search").value.trim().toUpperCase(), rating = $("rating").value;
+  return data.rows.filter(r => r.bond_id.toUpperCase().includes(q) &&
+    (!rating || r.rating === rating));
+}
+
+function drawCards(rows) {
+  const box = $("cards");
+  box.textContent = "";
+  ["", ...Object.keys(FLAGS)].forEach(flag => {
+    const n = rows.filter(r => !flag || r.flag === flag).length;
+    const card = add(box, "button", "", "card");
+    card.type = "button";
+    card.setAttribute("aria-pressed", state.flag === flag);
+    add(card, "strong", n);
+    if (flag) {
+      badge(card, flag);
+      add(card, "span", " · " + Math.round(100 * n / (rows.length || 1)) + "%");
+    } else add(card, "span", "all bonds");
+    card.onclick = () => { state.flag = flag; draw(); };
   });
 }
+
+function drawHead() {
+  const head = $("head");
+  head.textContent = "";
+  COLUMNS.forEach((column, i) => {
+    const th = add(head, "th", "", column.left ? "left" : "");
+    const active = state.sort === i;
+    th.setAttribute("aria-sort", !active ? "none" : state.direction > 0 ? "ascending" : "descending");
+    const button = add(th, "button",
+      column.name + (active ? (state.direction > 0 ? " ▲" : " ▼") : ""));
+    button.type = "button";
+    button.onclick = () => {
+      state.direction = active ? -state.direction : 1;
+      state.sort = i;
+      draw();
+    };
+    if (i === 5) th.title = "Sorts by range width";
+  });
+}
+
+function drawRows(rows) {
+  const body = $("rows"), key = COLUMNS[state.sort].key;
+  body.textContent = "";
+  const shown = rows.filter(r => !state.flag || r.flag === state.flag).sort((a, b) => {
+    const x = key(a), y = key(b);
+    return (x < y ? -1 : x > y ? 1 : 0) * state.direction;
+  });
+  shown.forEach(r => {
+    const tr = add(body, "tr");
+    tr.tabIndex = 0;
+    tr.setAttribute("aria-selected", r.bond_id === state.selected);
+    add(tr, "td", r.bond_id, "left");
+    add(tr, "td", r.rating, "left");
+    add(tr, "td", num(r.clean_price, 2));
+    add(tr, "td", span(r.price_lo, r.price_hi, 2));
+    add(tr, "td", num(r.spread_bps, 0));
+    rangeBar(add(tr, "td", "", "left"), r);
+    badge(add(tr, "td", "", "left"), r.flag);
+    const pick = () => {
+      state.selected = r.bond_id;
+      body.querySelectorAll("tr").forEach(row => row.setAttribute("aria-selected", row === tr));
+      drawDetail();
+    };
+    tr.onclick = pick;
+    tr.onkeydown = e => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); }
+    };
+  });
+  $("count").textContent = shown.length ? shown.length + " bonds shown" : "No bonds match.";
+}
+
+function drawDetail() {
+  const box = $("detail"), r = data.rows.find(row => row.bond_id === state.selected);
+  box.textContent = "";
+  if (!r) {
+    add(box, "h2", "No bond selected");
+    add(box, "p", "Select a row to see its estimate and comparable trades.");
+    return;
+  }
+  add(box, "h2", r.bond_id + " · " + r.rating);
+  badge(box, r.flag);
+  const list = add(box, "dl");
+  [["Price", num(r.clean_price, 2)],
+   ["Price range", span(r.price_lo, r.price_hi, 2)],
+   ["Spread", num(r.spread_bps, 0) + " bps"],
+   ["Spread range", span(r.spread_lo_bps, r.spread_hi_bps, 0) + " bps"]].forEach(([k, v]) => {
+    add(list, "dt", k);
+    add(list, "dd", v);
+  });
+  add(box, "h2", "Top comparable trades");
+  add(box, "p", "Spreads are adjusted to today's rating level. Bars show share of weight.");
+  r.comps.forEach(([bond, day, spread, share]) => {
+    const item = add(box, "div", "", "comp");
+    const first = add(item, "div");
+    add(first, "span", bond);
+    add(first, "span", spread.toFixed(1) + " bps");
+    const second = add(item, "div");
+    add(second, "small", "traded " + day);
+    add(second, "small", "weight " + share.toFixed(1) + "%");
+    add(item, "div", "", "weight").style.width = Math.min(100, share) + "%";
+  });
+}
+
+function draw() {
+  const rows = visible();
+  drawCards(rows);
+  drawHead();
+  drawRows(rows);
+}
+
 $("date").textContent = data.date;
-$("search").oninput = draw; $("flag").onchange = draw; draw();
+$("axis").textContent = Math.round(axisMin) + " to " + axisMax;
+[...new Set(data.rows.map(r => r.rating))]
+  .sort((a, b) => SCALE.indexOf(a) - SCALE.indexOf(b))
+  .forEach(v => add($("rating"), "option", v).value = v);
+$("search").oninput = draw;
+$("rating").onchange = draw;
+draw();
+drawDetail();
 </script></body></html>

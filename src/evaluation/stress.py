@@ -4,7 +4,8 @@ from dataclasses import replace
 import numpy as np
 import pandas as pd
 
-from src.market.synth import Market
+from src.market.synth import Market, MarketConfig, generate
+from src.valuation.pipeline import Split, run
 
 SHOCK_DAY = 450
 SHOCK = 0.02  # +200 bps
@@ -66,3 +67,26 @@ def summarise(name: str, result, market: Market, start_day, bond_ids=None) -> li
             "refer_pct": 100 * (g.flag == "refer to human").mean(),
         })
     return rows
+
+
+def run_scenarios(seed: int, progress=None) -> pd.DataFrame:
+    """Run every scenario on the market with this seed."""
+    base = generate(MarketConfig(seed=seed))
+    days = list(base.curve.date)
+    split = Split(eval_every=2)
+    shock_day, test_day = days[SHOCK_DAY], days[split.test]
+    cold, cold_ids = unseen_issuers(base, test_day)
+
+    scenarios = (
+        ("normal", base, shock_day, None),
+        ("spread shock +200bps", spread_shock(base, shock_day), shock_day, None),
+        ("extra trade noise", noisy_trades(base, shock_day), shock_day, None),
+        ("70% fewer trades", thin_liquidity(base, shock_day), shock_day, None),
+        ("unseen issuers", cold, test_day, cold_ids),
+    )
+    rows = []
+    for name, market, start, ids in scenarios:
+        if progress:
+            progress(name)
+        rows += summarise(name, run(market, split), market, start, ids)
+    return pd.DataFrame(rows)
