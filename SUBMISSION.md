@@ -1,7 +1,7 @@
 # Submission Header: Problem 2 - Illiquid Asset Valuation & Uncertainty Calibration
 - Candidate Name: Dev Arun
 - Institution & Roll Identifier: Vellore Institute of Technology | 23BCT0105
-- GitHub Repository Link: https://github.com/Devvv118/yubi-asset-valuation
+- GitHub Repository Link: https://github.com/Devvv118/yubi-challenge-asset-valuation
 - Target Commit Hash: [CODE COMMIT SHA]
 
 ## 1. Problem Definition
