@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 
 from src.market.synth import Market, MarketConfig, generate
+from src.valuation.breaker import BreakerConfig
 from src.valuation.pipeline import Split, run
 
 SHOCK_DAY = 450
@@ -69,7 +70,8 @@ def summarise(name: str, result, market: Market, start_day, bond_ids=None) -> li
     return rows
 
 
-def run_scenarios(seed: int, progress=None) -> pd.DataFrame:
+def run_scenarios(seed: int, progress=None,
+                  breaker: BreakerConfig | None = None) -> pd.DataFrame:
     """Run every scenario on the market with this seed."""
     base = generate(MarketConfig(seed=seed))
     days = list(base.curve.date)
@@ -88,5 +90,29 @@ def run_scenarios(seed: int, progress=None) -> pd.DataFrame:
     for name, market, start, ids in scenarios:
         if progress:
             progress(name)
-        rows += summarise(name, run(market, split), market, start, ids)
+        rows += summarise(name, run(market, split, breaker=breaker), market, start, ids)
+    return pd.DataFrame(rows)
+
+
+def compare_breaker(seed: int, progress=None) -> pd.DataFrame:
+    """Circuit breaker off and on, for shocks of several sizes and controls."""
+    base = generate(MarketConfig(seed=seed))
+    day = list(base.curve.date)[SHOCK_DAY]
+    split = Split(eval_every=2)
+    scenarios = (
+        ("normal", base),
+        ("spread shock +100bps", spread_shock(base, day, 0.01)),
+        ("spread shock +200bps", spread_shock(base, day)),
+        ("spread shock +400bps", spread_shock(base, day, 0.04)),
+        ("spread shock -30bps", spread_shock(base, day, -0.003)),
+        ("extra trade noise", noisy_trades(base, day)),
+        ("70% fewer trades", thin_liquidity(base, day)),
+    )
+    rows = []
+    for name, market in scenarios:
+        if progress:
+            progress(name)
+        for label, cfg in (("off", None), ("on", BreakerConfig())):
+            for row in summarise(name, run(market, split, breaker=cfg), market, day):
+                rows.append({"breaker": label, **row})
     return pd.DataFrame(rows)

@@ -31,11 +31,14 @@ def truth_table(grid: pd.DataFrame, by: str | None = None) -> pd.DataFrame:
     } for name, g in groups])
 
 
-def latest_valuations(market, grid: pd.DataFrame) -> pd.DataFrame:
+def latest_valuations(market, grid: pd.DataFrame, curves: dict | None = None) -> pd.DataFrame:
     """Price and price range on the last sampled day (wider spread, lower price)."""
     day = grid.date.max()
-    shift = dict(zip(market.curve.date, market.curve.level_shift))[day]
-    curve = BASE_CURVE.shifted(float(shift))
+    if curves is None:  # synthetic market: a level shift of the base curve
+        shift = dict(zip(market.curve.date, market.curve.level_shift))[day]
+        curve = BASE_CURVE.shifted(float(shift))
+    else:
+        curve = curves[day]
     bonds = {r.bond_id: to_bond(r) for r in market.bonds.itertuples()}
     rows = []
     for r in grid[grid.date == day].itertuples():

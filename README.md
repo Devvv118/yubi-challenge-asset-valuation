@@ -25,6 +25,7 @@ Without `make`:
 | `make local` | Data, baseline and model stages, local |
 | `make stress` | Shock, noise, thin trading and unseen issuers |
 | `make ui` | HTML valuation explorer |
+| `make value DATA=<folder>` | Value your own bonds and trades from CSV ([format](#your-own-data)) |
 
 Add `SEED=7` to use another seed. Without `make`, call the module, for example
 `python -m src.cli.evaluate_model --seed 7`.
@@ -38,15 +39,41 @@ To build the HTML explorer with Docker, then open
 
     docker run --rm -v "${PWD}/outputs:/app/outputs" yubi-challenge python -m src.cli.build_ui --out outputs
 
+## Your own data
+Put three CSV files in one folder:
+
+| File | Columns |
+|---|---|
+| `bonds.csv` | `bond_id`, `issuer_id`, `sector` or `sector_id`, `rating` (AAA, AA, A, BBB, BB, B) or `rating_id` (0-5), `issue`, `maturity`, `coupon`, `frequency` (1, 2, 4, 12), `day_count` (`30/360`, `ACT/365F`, `ACT/ACT`) |
+| `trades.csv` | `date`, `bond_id`, `volume`, and `spread` or `clean_price` (per 100 face) |
+| `curve.csv` | `date`, `tenor` (years), `zero`; or `date`, `level_shift` on the built-in curve |
+
+Dates are `YYYY-MM-DD`; rates, spreads and coupons are decimals. Curve dates are
+the trading calendar, and the last one is the valuation date. `spread` wins if
+both trade columns are present.
+
+    python -m src.cli.value_data --data my_data --out outputs/external
+
+With Docker:
+
+    docker run --rm -v "${PWD}/my_data:/app/data" -v "${PWD}/outputs:/app/outputs" yubi-challenge python -m src.cli.value_data --data data
+
+For a sample folder, run `make data`, then `make value`. The command writes
+`valuations.csv` (every bond live on the valuation date) and
+`coverage_overall.csv`. There is no hidden truth, so no error against truth is
+reported. The history is split in the same proportions as the default run and
+needs at least 500 training and 100 calibration trades. Invalid files are
+rejected with a message.
+
 ## Challenge requirements
 | Requirement | How it is met |
 |---|---|
 | Problem 2: point estimates with confidence metrics | Price and spread, a range targeting 90% next-trade coverage, comparables and a confidence flag |
 | Repository structure | `README.md`, `SUBMISSION.md`, `Dockerfile`, `src/`, `tests/` |
-| One command, end to end on sample data, within 3 minutes | `make run`; a no-cache build plus run measured 137 s (depends on machine and network) |
+| One command, end to end on sample data, within 3 minutes | `make run`; a no-cache build plus run measured 118 s (depends on machine and network) |
 | Dependency pinning | Exact versions for all Python packages, including indirect ones, in `requirements.txt`; Python 3.12.10 base image |
-| Invariant verification | 77 automated tests: unit, edge-case and invariant ([table](#invariants-and-tests)) |
-| Generalization to unseen and stressed data | No lookup tables; 10 unseen seeds and [stress scenarios](#dynamic-workloads-stress-on-3-unseen-seeds-101-103), including where coverage falls short |
+| Invariant verification | 97 automated tests: unit, edge-case and invariant ([table](#invariants-and-tests)) |
+| Generalization to unseen and stressed data | No lookup tables; [CSV input](#your-own-data); 10 unseen seeds and [stress scenarios](#dynamic-workloads-stress-on-3-unseen-seeds-101-103), including where coverage falls short |
 | Statistically validated performance | Confidence intervals, block bootstrap, calibration curve, latency percentiles and throughput, with the environment stated |
 | Technical write-up | `SUBMISSION.md`: the eight required sections within 800 words, including the AI assistance audit log |
 
@@ -99,11 +126,11 @@ valuations are made.
 | Path | Purpose |
 |---|---|
 | `src/pricing/` | Day counts, coupon schedules, zero curve, price and spread solver |
-| `src/market/` | Synthetic market with hidden true spreads |
-| `src/valuation/` | Baseline, features, quantile model, conformal calibration, pipeline |
+| `src/market/` | Synthetic market with hidden true spreads, CSV loader |
+| `src/valuation/` | Baseline, features, quantile model, conformal calibration, shock breaker, pipeline |
 | `src/evaluation/` | Error metrics, report tables, stress, latency, confidence intervals |
 | `src/ui/` | HTML explorer and its template |
-| `src/cli/` | `generate_data`, `score_baseline`, `evaluate_model`, `run_stress`, `build_ui`, `benchmark`, `time_docker` |
+| `src/cli/` | `generate_data`, `score_baseline`, `evaluate_model`, `run_stress`, `compare_breaker`, `build_ui`, `value_data`, `benchmark`, `time_docker` |
 | `src/paths.py` | The output layout used by every command |
 | `tests/` | Grouped like `src/` |
 
@@ -217,6 +244,39 @@ are scored from day 400. "First" is the first 10 trading days.
 | Unseen issuers | first | 90.2 | 80.0 | 20.2 | 24.7 | 6.6 |
 | Unseen issuers | after | 91.0 | 90.3 | 14.5 | 18.9 | 5.5 |
 
+### Shock circuit breaker (optional, off by default)
+A rule in `src/valuation/breaker.py`, enabled with `--breaker` on `run_stress`
+or `value_data`. It trips when a day has at least 10 trades, the miss count has
+a binomial tail probability below 0.001 and at least 80% of misses are on one
+side. From the next day it shifts quotes by the median residual of the last 2
+trading days, calibrates on post-break trades once there are 100, and refers
+every bond to a human. It releases after 5 calm days once the shift is at most
+25% of the raw interval width. No shock size is assumed, and these constants
+were not tuned after seeing the results.
+
+Mean of 6 seeds (101-103 and 201-203; 201-203 were not used before). Changes
+start at day 450. "First" is the first 10 trading days. Each cell is off → on.
+
+| Scenario | Coverage %, first | Coverage %, after | Referred %, first | Referred %, after | Model MAE bps, first |
+|---|---|---|---|---|---|
+| Normal | 90.7 → 90.7 | 90.7 → 90.7 | 9 → 9 | 11 → 11 | 15.5 → 15.5 |
+| +100 bps shock | 56.5 → 80.7 | 99.2 → 94.6 | 45 → 82 | 63 → 21 | 68 → 41 |
+| +200 bps shock | 46.4 → 68.6 | 99.9 → 95.8 | 61 → 82 | 99 → 67 | 140 → 76 |
+| +400 bps shock | 44.2 → 56.6 | 100.0 → 95.3 | 66 → 82 | 100 → 100 | 313 → 162 |
+| -30 bps shock | 76.8 → 84.2 | 90.2 → 90.4 | 11 → 68 | 16 → 18 | 23 → 20 |
+| Extra noise | 74.1 → 74.9 | 86.0 → 86.9 | 13 → 22 | 35 → 40 | 16.5 → 16.6 |
+| 70% fewer trades | 91.7 → 91.7 | 90.4 → 90.4 | 11 → 11 | 13 → 13 | 16.2 → 16.2 |
+
+What it does not do: the shock day itself is quoted as before; coverage in the
+first 10 days stays below 90%; after +400 bps almost every bond is still
+referred; extra noise gains little and is referred more often. Market-wide
+counting would likely miss a shock confined to one issuer or sector (not
+tested). It never tripped before day 450, or in the normal and thin-trading runs.
+
+Reproduce one seed (about 15 minutes or more):
+
+    python -m src.cli.compare_breaker --seed 101
+
 ## Design choices and constants
 Constants are hand-set, not fitted to real market data.
 
@@ -268,11 +328,14 @@ Constants are hand-set, not fitted to real market data.
 | Point estimate stays inside its interval | `test_intervals_contain_the_point_estimate` |
 | Monotone in rating and gap features | `test_monotone_in_constrained_features` |
 | Deterministic training | `test_training_is_deterministic` |
+| Breaker acts only after a shock is observed | `test_trips_only_after_the_shock_is_observed`, `test_same_day_outcomes_do_not_change_that_days_quote` |
+| Invalid input files rejected | `tests/market/test_loader.py` |
 | Confidence-interval calculations | `tests/evaluation/test_statistics.py` |
 
 ## Known weaknesses
-- A +200 bps shock drops adaptive coverage to about 45% for the first 10 days,
-  then intervals over-widen and almost every bond is referred.
+- A +200 bps shock drops adaptive coverage to 47% (worst seed 45.6%) for the
+  first 10 days, then intervals over-widen and almost every bond is referred.
+  The optional [circuit breaker](#shock-circuit-breaker-optional-off-by-default) addresses part of this.
 - Extra noise: coverage is still below target after the first 10 days (86%).
 - Unseen issuers: worst seed covered 80% in the first 10 days (75% on seed 42).
 - On seed 42 the model did not beat the baseline for "refer to human" bonds (47.9 vs 47.1 bps).

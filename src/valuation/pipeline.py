@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from src.valuation.breaker import BreakerConfig, ShockBreaker
 from src.valuation.conformal import RollingConformal, interval, scores, staleness_group
 from src.valuation.features import FeatureBuilder
 from src.valuation.model import QuantileModel
@@ -43,6 +44,8 @@ def flags(frame: pd.DataFrame, thresholds) -> np.ndarray:
     out = np.where(width > thresholds[0], "wide uncertainty", "reliable").astype(object)
     refer = (~(width <= thresholds[1])) | (frame.effective_n.to_numpy() < 3) \
         | (frame["mid"].to_numpy() <= 0)
+    if "breaker" in frame:
+        refer |= frame.breaker.to_numpy(dtype=bool)
     out[refer] = "refer to human"
     return out
 
@@ -53,8 +56,8 @@ def _apply(frame, quantiles, offsets, suffix=""):
 
 
 def run(market: Market, split: Split = Split(), model: QuantileModel | None = None,
-        min_group: int = 100) -> Result:
-    bonds = market.bonds.drop(columns="liquidity")
+        min_group: int = 100, breaker: BreakerConfig | None = None) -> Result:
+    bonds = market.bonds.drop(columns="liquidity", errors="ignore")
     builder = FeatureBuilder(bonds, market.trades)
     days = list(market.curve.date)
     if not 0 < split.warmup < split.calibrate < split.test < len(days):
@@ -93,24 +96,39 @@ def run(market: Market, split: Split = Split(), model: QuantileModel | None = No
     grid["day"] = grid.date.map(day_index)
     grid["group"] = staleness_group(grid.days_since_own)
 
+    guard = None if breaker is None else ShockBreaker(miss, window, min_group, breaker)
+
+    def quote(frame, day):
+        """Adaptive quotes for `day`, shifted and marked while the breaker is on."""
+        raw = model.predict(frame)
+        q, calibrator = raw, adaptive
+        if guard:
+            q, calibrator = guard.adjust(raw), guard.calibrator(adaptive)
+            frame["breaker"] = guard.tripped
+        frame["mid"] = q[:, 1]
+        _apply(frame, q, calibrator.offsets(day, frame.group))
+        return raw
+
     done_trades, done_grid = [], []
     for day in range(split.test, len(days)):
         today = test[test.day == day].copy()
         if len(today):
-            q = model.predict(today)
-            today["mid"], today["raw_lo"], today["raw_hi"] = q[:, 1], q[:, 0], q[:, 2]
-            _apply(today, q, static.offsets(split.test, today.group), "_static")
-            _apply(today, q, adaptive.offsets(day, today.group))
+            raw = quote(today, day)
+            today["raw_lo"], today["raw_hi"] = raw[:, 0], raw[:, 2]
+            _apply(today, raw, static.offsets(split.test, today.group), "_static")
         sampled = grid[grid.day == day].copy()
         if len(sampled):
-            q = model.predict(sampled)
-            sampled["mid"] = q[:, 1]
-            _apply(sampled, q, adaptive.offsets(day, sampled.group))
+            quote(sampled, day)
             done_grid.append(sampled)
         # Only now are today's outcomes revealed to the calibrator.
         if len(today):
-            adaptive.add(day, today.group, scores(model.predict(today), today.spread))
-            adaptive.adapt((today.spread < today.lo) | (today.spread > today.hi))
+            quoting_normally = not (guard and guard.tripped)
+            if quoting_normally:
+                adaptive.add(day, today.group, scores(raw, today.spread))
+                adaptive.adapt((today.spread < today.lo) | (today.spread > today.hi))
+            if guard:
+                adaptive = guard.observe(day, today.group, raw, today.lo, today.hi,
+                                         today.spread, adaptive)
             done_trades.append(today)
 
     trades_out = pd.concat(done_trades, ignore_index=True)

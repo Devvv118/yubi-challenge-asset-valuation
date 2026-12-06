@@ -1,7 +1,8 @@
-.PHONY: run test docker-test bench docker-time local data baseline model stress ui
+.PHONY: run test docker-test bench docker-time local data baseline model stress ui value
 
 SEED ?= 42
 ARGS = --out outputs --seed $(SEED)
+DATA ?= outputs/seed_$(SEED)/data
 
 run:
 	docker build --provenance=false -t yubi-challenge .
@@ -37,3 +38,6 @@ stress:
 
 ui:
 	python -m src.cli.build_ui $(ARGS)
+
+value:
+	python -m src.cli.value_data --data $(DATA) --out outputs/external $(VALUE)
