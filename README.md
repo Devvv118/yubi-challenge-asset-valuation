@@ -6,20 +6,21 @@ All data is synthetic. `SUBMISSION.md` is the short report; this file holds the
 detail.
 
 ## Run
-One command, builds the image and runs the pipeline end to end:
+One command builds the image and runs the pipeline end to end. Pick whichever
+your system has (all need only Docker, except the first):
 
-    make run
+| Have | One command |
+|---|---|
+| `make` | `make run` |
+| Docker, Linux/macOS/Git Bash | `sh run.sh` |
+| Docker, Windows PowerShell | `./run.ps1` |
+| Docker, any shell (cmd, PowerShell 7, bash) | `docker build -t yubi-challenge . && docker run --rm yubi-challenge` |
 
-It prints the report tables, writes the HTML explorer to
-`outputs/seed_42/ui/valuations.html` and tries to open it in your browser (that
-last step needs Python on the host; otherwise open the file yourself).
-
-Without `make`:
-
-    docker build --provenance=false -t yubi-challenge .
-    docker run --rm -v "${PWD}/outputs:/app/outputs" yubi-challenge
-
-Without the mount the run still works, but the explorer stays inside the container.
+It prints the report tables and writes the HTML explorer to
+`outputs/seed_42/ui/valuations.html`. `make run` also tries to open it in your
+browser (needs Python on the host); the other options write it to `outputs/`
+when the folder is mounted (`run.sh`, `run.ps1`) and keep it inside the
+container for the plain `docker run`.
 
 | Command | What it does |
 |---|---|
@@ -322,6 +323,7 @@ Constants are hand-set, not fitted to real market data.
 | Conformal calibration | No distribution assumption; works on any quantile model | Weak under sudden regime change |
 | Groups by staleness | Stale bonds need different widths | Small groups fall back to all scores (under 100) |
 | Flag on absolute width | Relative width ranked errors the wrong way | Wide-spread ratings are flagged more |
+
 | Single thread, fixed seeds | Reproducible results | Leaves cores unused |
 
 ## Invariants and tests
@@ -345,6 +347,7 @@ Constants are hand-set, not fitted to real market data.
 - Extra noise: coverage is still below target after the first 10 days (86%).
 - Unseen issuers: worst seed covered 80% in the first 10 days (75% on seed 42).
 - On seed 42 the model did not beat the baseline for "refer to human" bonds (47.9 vs 47.1 bps).
+- Because the flag uses absolute width, most bonds over 400 bps are referred (73% on seed 42). That is intended: they are the least certain. At scale, rank the referral list by width or position size.
 - Intervals are conservative for the true spread because they include trading noise.
 - Trades over-represent liquid bonds, and coverage is not guaranteed per rating.
 

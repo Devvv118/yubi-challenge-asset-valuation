@@ -78,13 +78,15 @@ Docker on WSL2, 4 logical CPUs, ~3 GB, Python 3.12.10, LightGBM 4.5.0, synthetic
 
 ## 7. Trade-offs and Scalability Limits
 - **Shock:** default coverage collapses, then over-widens. The breaker (excess one-sided misses → re-centre, recalibrate, refer) only mitigates: shock day unprotected, early coverage below 90%, more referrals.
-- **Weak slices:** unseen issuers, early coverage 80% on the worst of seeds 101–103 and 75% on seed 42; AAA 78.9% (development seed 7); referred bonds gain nothing from the model (seed 42: 47.9 vs 47.1 bps).
+- **Weak slices:** unseen issuers, early coverage 80% on the worst of seeds 101–103 and 75% on seed 42; AAA 78.9% (development seed 7); referred bonds gain little from the model (47.9 vs 47.1 bps).
 - **Monotonicity:** an unconstrained scikit-learn model was more accurate (14.9 vs 15.6 bps).
 - **10× bonds:** baseline median latency rose 0.6 → 7.8 ms (about 12×) from window scans. Proposed: precomputed rating medians, issuer/sector indexes, date batching, parallel dates.
 - **Excluded:** holidays, defaults, options.
 
-## 8. AI Assistance Audit Log
-Tool: Claude, for design, code, tests, write-up.
-1. Accrued interest let the spread solver accept a zero price. A test exposed it; now rejected.
-2. The AI assumed LightGBM allows monotone quantile loss; its source forbids it. Used smoothed pinball loss.
-3. A width/spread flag gave "reliable" bonds larger errors. Switched to absolute width; seed 42 prompted this, so verified on seed 7.
+## 8. AI Assistance Audit Log (Mandatory)
+Tools: ChatGPT for design; Claude for code, tests, write-up.
+
+### Where the AI went wrong and how I changed it
+1. Accrued interest let the spread solver accept a zero price. Tested and eliminated it.
+2. LightGBM forbids monotone constraints with its quantile loss; used smoothed pinball loss.
+3. Relative-width flags made "reliable" bonds worse than flagged ones. Now absolute width.

@@ -75,7 +75,7 @@ traded spread. Range bars share one axis,
 const data = __DATA__;
 const $ = id => document.getElementById(id);
 const num = (x, d) => x === null ? "n/a" : x.toFixed(d);
-const span = (lo, hi, d) => num(lo, d) + " to " + num(hi, d);
+const span = (lo, hi, d) => num(lo, d) + " – " + num(hi, d);
 const FLAGS = {"reliable": "ok", "wide uncertainty": "wide", "refer to human": "refer"};
 const SCALE = ["AAA", "AA", "A", "BBB", "BB", "B"];
 const width = r => r.spread_lo_bps === null || r.spread_hi_bps === null
@@ -235,7 +235,7 @@ function draw() {
 }
 
 $("date").textContent = data.date;
-$("axis").textContent = Math.round(axisMin) + " to " + axisMax;
+$("axis").textContent = Math.round(axisMin) + " – " + axisMax;
 [...new Set(data.rows.map(r => r.rating))]
   .sort((a, b) => SCALE.indexOf(a) - SCALE.indexOf(b))
   .forEach(v => add($("rating"), "option", v).value = v);
