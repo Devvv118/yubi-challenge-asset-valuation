@@ -4,9 +4,13 @@ SEED ?= 42
 ARGS = --out outputs --seed $(SEED)
 DATA ?= outputs/seed_$(SEED)/data
 
+PAGE = outputs/seed_42/ui/valuations.html
+
+# Mounts outputs/ so the HTML explorer is kept, then tries to open it.
 run:
 	docker build --provenance=false -t yubi-challenge .
-	docker run --rm yubi-challenge
+	docker run --rm -v "$(CURDIR)/outputs:/app/outputs" yubi-challenge
+	-@python -c "import pathlib, webbrowser; webbrowser.open(pathlib.Path('$(PAGE)').resolve().as_uri())"
 
 docker-test:
 	docker build --provenance=false -t yubi-challenge .

@@ -8,4 +8,4 @@ RUN pip install --no-cache-dir uv==0.5.11 \
     && uv pip install --system --no-cache -r requirements.txt \
     && pip uninstall -y uv
 COPY . .
-CMD ["python", "-m", "src.cli.evaluate_model", "--out", "outputs"]
+CMD ["python", "-m", "src.cli.evaluate_model", "--out", "outputs", "--ui"]

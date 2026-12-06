@@ -5,11 +5,13 @@ from src.cli.common import parse_args, save_tables
 from src.evaluation.metrics import add_liquidity_bucket
 from src.evaluation.reports import coverage_table, latest_valuations, truth_table
 from src.market.synth import MarketConfig, generate
+from src.ui.explorer import build_page
 from src.valuation.pipeline import run
 
 
 def main() -> None:
-    args, layout = parse_args(__doc__)
+    args, layout = parse_args(__doc__, lambda p: p.add_argument(
+        "--ui", action="store_true", help="also write the HTML explorer"))
 
     started = time.perf_counter()
     market = generate(MarketConfig(seed=args.seed))
@@ -29,6 +31,10 @@ def main() -> None:
         "truth_flag": truth_table(grid, "flag"),
     }, out)
     latest_valuations(market, result.grid).to_csv(out / "latest_valuations.csv", index=False)
+    if args.ui:
+        page = layout.folder("ui") / "valuations.html"
+        page.write_text(build_page(market, result.grid), encoding="utf-8")
+        print(f"\nexplorer written to {page}")
     print(f"\ntarget coverage: 90%   total time: {time.perf_counter() - started:.1f}s")
     print(f"files written to {out}")
 

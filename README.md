@@ -10,14 +10,20 @@ One command, builds the image and runs the pipeline end to end:
 
     make run
 
+It prints the report tables, writes the HTML explorer to
+`outputs/seed_42/ui/valuations.html` and tries to open it in your browser (that
+last step needs Python on the host; otherwise open the file yourself).
+
 Without `make`:
 
     docker build --provenance=false -t yubi-challenge .
-    docker run --rm yubi-challenge
+    docker run --rm -v "${PWD}/outputs:/app/outputs" yubi-challenge
+
+Without the mount the run still works, but the explorer stays inside the container.
 
 | Command | What it does |
 |---|---|
-| `make run` | Build and run model training, calibration, testing and report tables |
+| `make run` | Build and run model training, calibration, testing and report tables; write and open the HTML explorer |
 | `make docker-test` | Test suite inside Docker |
 | `make bench` | Performance and statistical validation report (add `BENCH=--quick` for a shorter run) |
 | `make docker-time` | Time a no-cache build plus run against the 180 s limit (needs local Python and Docker) |
@@ -70,7 +76,7 @@ rejected with a message.
 |---|---|
 | Problem 2: point estimates with confidence metrics | Price and spread, a range targeting 90% next-trade coverage, comparables and a confidence flag |
 | Repository structure | `README.md`, `SUBMISSION.md`, `Dockerfile`, `src/`, `tests/` |
-| One command, end to end on sample data, within 3 minutes | `make run`; a no-cache build plus run measured 118 s (depends on machine and network) |
+| One command, end to end on sample data, within 3 minutes | `make run`; a no-cache build plus run measured 131 s and 161 s on two runs (depends on machine and network) |
 | Dependency pinning | Exact versions for all Python packages, including indirect ones, in `requirements.txt`; Python 3.12.10 base image |
 | Invariant verification | 97 automated tests: unit, edge-case and invariant ([table](#invariants-and-tests)) |
 | Generalization to unseen and stressed data | No lookup tables; [CSV input](#your-own-data); 10 unseen seeds and [stress scenarios](#dynamic-workloads-stress-on-3-unseen-seeds-101-103), including where coverage falls short |
